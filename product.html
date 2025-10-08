@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WYMI Jewelry - Product Details</title>
+<style>
+body { font-family: Arial; margin:20px; background:#f4f4f4; }
+.product-container { max-width:800px; margin:auto; background:white; padding:20px; border-radius:8px; box-shadow:0 0 10px rgba(0,0,0,0.1); }
+.product-details img { max-width:300px; border-radius:8px; }
+.product-details h2 { margin:10px 0; }
+.recommendations { margin-top:20px; }
+.product-list { list-style:none; padding:0; display:flex; flex-wrap:wrap; gap:20px; }
+.product-card { background:#f9f9f9; padding:10px; border-radius:8px; width:200px; text-align:center; cursor:pointer; }
+.product-card img { max-width:100px; border-radius:4px; }
+.error { color:red; }
+button { margin:5px; padding:8px 16px; cursor:pointer; }
+</style>
+</head>
+<body>
+<div class="product-container">
+    <h1>Product Details</h1>
+    <div class="product-details" id="product-details">
+        <p>Loading product details...</p>
+    </div>
+    <div class="recommendations">
+        <h2>Recommended Products</h2>
+        <div id="recommendations"></div>
+    </div>
+</div>
+
+<script>
+let userId = '100';  // default user
+const urlParams = new URLSearchParams(window.location.search);
+let productId = parseInt(urlParams.get('product_id'));
+if(urlParams.get('user_id')) userId = urlParams.get('user_id');
+
+// Fetch all products from backend
+async function fetchAllProducts() {
+    try {
+        const response = await fetch('http://localhost:8000/products', {
+            headers: { 'X-API-Key': 'wymi-secret-key' }
+        });
+        if(!response.ok) throw new Error(`Failed to fetch products: ${response.status}`);
+        const products = await response.json();
+        return products;
+    } catch(err) {
+        console.error(err);
+        document.getElementById('product-details').innerHTML = `<p class="error">${err.message}</p>`;
+        return [];
+    }
+}
+
+async function logActivity(productId, activityType) {
+    try {
+        await fetch('http://localhost:8000/log_activity', {
+            method:'POST',
+            headers: { 'Content-Type':'application/json', 'X-API-Key':'wymi-secret-key' },
+            body: JSON.stringify({ user_id:userId, product_id:productId, activity_type:activityType })
+        });
+    } catch(err) { console.error('Log activity error:', err); }
+}
+
+async function fetchProductDetails(product) {
+    const div = document.getElementById('product-details');
+    div.innerHTML = `
+        <img src="${product.image}" alt="${product.category}">
+        <h2>${product.category}</h2>
+        <p>Material: ${product.material}</p>
+        <p>Price: $${product.price}</p>
+        <button onclick="handleAction(${product.product_id}, 'buy')">Buy Now</button>
+        <button onclick="handleAction(${product.product_id}, 'cart')">Add to Cart</button>
+        <button onclick="handleAction(${product.product_id}, 'wishlist')">Wishlist</button>
+    `;
+}
+
+async function fetchRecommendations(productId) {
+    try {
+        const response = await fetch(`http://localhost:8000/product/${productId}/recommend?user_id=${userId}`, {
+            headers:{ 'X-API-Key':'wymi-secret-key' }
+        });
+        if(!response.ok) throw new Error(`Fetch recommendations failed: ${response.status}`);
+        const data = await response.json();
+        const recDiv = document.getElementById('recommendations');
+        recDiv.innerHTML = '';
+        const ul = document.createElement('ul'); ul.className='product-list';
+        (data.recommendations || []).forEach(item=>{
+            const li = document.createElement('li'); li.className='product-card';
+            li.innerHTML = `
+                <img src="${item.image}" alt="${item.category}">
+                <h3>${item.category} (${item.material})</h3>
+                <p>$${item.price}</p>
+                <p>Rating: ${item.predicted_rating?.toFixed(1)||'N/A'}</p>
+                <button onclick="handleAction(${item.product_id}, 'buy')">Buy Now</button>
+                <button onclick="handleAction(${item.product_id}, 'cart')">Add to Cart</button>
+                <button onclick="handleAction(${item.product_id}, 'wishlist')">Wishlist</button>
+            `;
+            li.addEventListener('click', ()=>{ 
+                logActivity(item.product_id,'CLICK').then(()=>{
+                    window.location.href=`product.html?product_id=${item.product_id}&user_id=${userId}`;
+                });
+            });
+            ul.appendChild(li);
+        });
+        recDiv.appendChild(ul);
+    } catch(err) {
+        console.error(err);
+        document.getElementById('recommendations').innerHTML=`<p class="error">${err.message}</p>`;
+    }
+}
+
+async function handleAction(productId, action) {
+    await logActivity(productId, 'CLICK');
+    if(action==='buy') {
+        try {
+            const products = await fetchAllProducts();
+            const product = products.find(p=>p.product_id===productId);
+            const response = await fetch('http://localhost:8001/insert_order', {
+                method:'POST',
+                headers:{ 'Content-Type':'application/json' },
+                body: JSON.stringify({ user_id:userId, product_id:productId, price:product.price })
+            });
+            if(!response.ok) throw new Error(`Buy failed: ${response.status}`);
+            alert('Purchase successful!');
+        } catch(err){ alert(`Purchase failed: ${err.message}`); }
+    }
+}
+
+// Initialize page
+document.addEventListener('DOMContentLoaded', async ()=>{
+    const products = await fetchAllProducts();
+    if(products.length === 0) return;
+
+    // Use URL product_id if provided, else first product
+    let product = products.find(p=>p.product_id===productId) || products[0];
+    productId = product.product_id;
+
+    fetchProductDetails(product);
+    fetchRecommendations(productId);
+    logActivity(productId,'VIEW');
+});
+</script>
+</body>
+</html>
